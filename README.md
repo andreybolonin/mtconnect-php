@@ -53,6 +53,22 @@ foreach ($current->observations as $row) {
 
 Use `$current->forItem('data-item-id', 'device-uuid')` to select matching observations. Multiple conditions can be active for one item. The element name carries the level, such as Fault or Warning. Read native codes from `$row->attributes['nativeCode']` when present. Scalar values, timestamps and unsigned sequence numbers stay as strings. For compound values use `structuredXml` instead of flattened text.
 
+## Read tools and other assets
+
+~~~php
+$tools = $client->assets(type: 'CuttingTool', count: 100);
+foreach ($tools as $tool) {
+    foreach ($tool->toolLife as $life) {
+        printf("%s %s %s %s\n", $tool->assetId, $life->type, $life->countDirection, $life->value);
+    }
+}
+$asset = $client->asset('T-42');
+~~~
+
+Use includeRemoved: true to request removed records too. Check the removed flag before using an asset. Count limits the result, so missing IDs do not prove removal. Store the agent identity alongside assetId. A single lookup rejects a different ID or multiple results.
+
+Asset::fromXml($xml) parses a complete MTConnectAssets document from an existing transport. All assets expose their type and XML attributes. Cutting tools also expose cutter statuses and assembly-level ToolLife counters as strings, including direction and optional limits in attributes. A counter may represent accumulated usage or remaining life. The client does not calculate wear, parse individual cutting edges or update inventory.
+
 ## Poll with an existing HTTP transport
 
 Use `ModernERP\\MTConnect\\CurrentValues::fromXml($body)` to parse a current XML response once, then call `$values->value($dataItemId)` for each scalar sample or event. Missing, duplicate, unavailable and structured readings raise UnexpectedValueException for that ID. This projection works without sequence metadata. Use Client for conditions and cursor tracking.
@@ -97,7 +113,7 @@ This retries the same GET on PSR-18 network failures, cURL receive errors expose
 
 ## Scope and verification
 
-This first implementation targets XML probe, current and paged sample requests. Assets, multipart streaming, JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
+This first implementation targets XML probe, current, assets and paged sample requests. Multipart streaming, JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
 
 ```sh
 composer install

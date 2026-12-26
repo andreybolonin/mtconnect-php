@@ -83,3 +83,12 @@ try {
 } catch (SequenceException $e) {
     check('Agent instance changed.' === $e->getMessage(), 'old cursor rejected even within the new buffer');
 }
+
+$toolXml = '<CuttingTool assetId="T-42" serialNumber="0042" toolId="D10"><CuttingToolLifeCycle>
+    <CutterStatus><Status>AVAILABLE</Status></CutterStatus>
+    <ToolLife type="MINUTES" countDirection="DOWN" initial="100">85</ToolLife>
+    </CuttingToolLifeCycle></CuttingTool>';
+$http->put($url.'/Mill/assets/T-42', ['body' => $toolXml, 'headers' => ['Content-Type' => 'application/xml']]);
+check(in_array('T-42', array_column($client->assets('CuttingTool', 10), 'assetId'), true), 'tool listed by type');
+$tool = $client->asset('T-42');
+check('0042' === ($tool->attributes['serialNumber'] ?? null) && '85' === ($tool->toolLife[0]->value ?? null), 'tool serial number and life');

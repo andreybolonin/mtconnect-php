@@ -25,6 +25,30 @@ final readonly class Client
         return Xml::devices($this->get('probe'));
     }
 
+    /** @return list<Asset> */
+    public function assets(?string $type = null, ?int $count = null, bool $includeRemoved = false): array
+    {
+        if ((null !== $type && '' === trim($type)) || (null !== $count && $count < 1)) {
+            throw new \InvalidArgumentException('Use a nonempty asset type and positive count.');
+        }
+        $query = http_build_query(['type' => $type, 'count' => $count, 'removed' => $includeRemoved ? 'true' : null], '', '&', PHP_QUERY_RFC3986);
+
+        return Xml::assets($this->get('assets'.('' === $query ? '' : '?'.$query)));
+    }
+
+    public function asset(string $assetId): Asset
+    {
+        if ('' === trim($assetId) || in_array($assetId, ['.', '..'], true) || preg_match('/[\x00-\x1f\x7f\/\\\\;]/', $assetId)) {
+            throw new \InvalidArgumentException('Expected a single asset ID.');
+        }
+        $assets = Xml::assets($this->get('assets/'.rawurlencode($assetId)));
+        if (1 !== count($assets) || $assets[0]->assetId !== $assetId) {
+            throw new \UnexpectedValueException('Expected exactly the requested asset.');
+        }
+
+        return $assets[0];
+    }
+
     public function current(): Batch
     {
         return Xml::streams($this->get('current'));

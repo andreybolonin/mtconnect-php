@@ -36,6 +36,44 @@ final class Xml
         return $root;
     }
 
+    /** @return list<Asset> */
+    public static function assets(\DOMElement $root): array
+    {
+        if ('MTConnectAssets' !== $root->localName) {
+            throw new \UnexpectedValueException('Expected MTConnectAssets.');
+        }
+        $assets = [];
+        foreach (self::children(self::one($root, 'Assets'), extensions: true) as $node) {
+            $id = self::attr($node, 'assetId');
+            if (isset($assets[$id]) || '' === trim($id)) {
+                throw new \UnexpectedValueException('Duplicate or blank asset ID.');
+            }
+            $removed = match ($node->getAttribute('removed')) {
+                'true', '1' => true,
+                '', 'false', '0' => false,
+                default => throw new \UnexpectedValueException('Invalid removed flag.'),
+            };
+            $statuses = $life = [];
+            foreach (self::children($node, 'CuttingToolLifeCycle') as $cycle) {
+                foreach (self::children($cycle, 'CutterStatus') as $group) {
+                    foreach (self::children($group, 'Status') as $status) {
+                        $statuses[] = trim($status->textContent);
+                    }
+                }
+                foreach (self::children($cycle, 'ToolLife') as $item) {
+                    $value = trim($item->textContent);
+                    if ('' === $value) {
+                        throw new \UnexpectedValueException('Missing tool life value.');
+                    }
+                    $life[] = new ToolLife(self::attr($item, 'type'), self::attr($item, 'countDirection'), $value, self::attributes($item));
+                }
+            }
+            $assets[$id] = new Asset($id, $node->localName ?? $node->tagName, $removed, self::attributes($node), $statuses, $life);
+        }
+
+        return array_values($assets);
+    }
+
     /** @return list<Device> */
     public static function devices(\DOMElement $root): array
     {
