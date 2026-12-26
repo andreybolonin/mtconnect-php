@@ -6,8 +6,11 @@ namespace ModernERP\MTConnect;
 
 final readonly class Cursor
 {
-    public function __construct(public string $instanceId, public string $nextSequence)
+    public function __construct(public string $instanceId, public string $nextSequence, public ?int $bufferSize = null)
     {
+        if (null !== $bufferSize && $bufferSize < 1) {
+            throw new \InvalidArgumentException('Buffer size must be positive.');
+        }
         self::validate($instanceId);
         self::validate($nextSequence);
     }

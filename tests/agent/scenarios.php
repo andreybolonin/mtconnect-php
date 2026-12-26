@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\HttpFactory;
+use ModernERP\MTConnect\AgentException;
+use ModernERP\MTConnect\Client;
+use ModernERP\MTConnect\Cursor;
+use ModernERP\MTConnect\RetryPolicy;
+use ModernERP\MTConnect\SequenceException;
+
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+
+function check(bool $ok, string $label): void
+{
+    if (!$ok) {
+        throw new RuntimeException($label);
+    }
+    echo "PASS: $label\n";
+}
+
+function containerAction(string $action): void
+{
+    $id = getenv('AGENT_ID');
+    if (!$id || !preg_match('/^[0-9a-f]{64}$/D', $id)) {
+        throw new RuntimeException('Run tests/agent/run.sh');
+    }
+    exec('docker '.escapeshellarg($action).' '.$id, $output, $status);
+    if (0 !== $status) {
+        throw new RuntimeException('Docker '.$action.' failed');
+    }
+}
+
+$url = getenv('AGENT_URL');
+if (!$url || !preg_match('#^http://127\.0\.0\.1:\d+$#D', $url)) {
+    throw new RuntimeException('Run tests/agent/run.sh');
+}
+$http = new GuzzleHttp\Client(['timeout' => 1, 'allow_redirects' => false, 'proxy' => '']);
+$factory = new HttpFactory();
+$client = new Client($url, $http, $factory, retry: new RetryPolicy(8, 100, 500));
+check(in_array('test-mill', array_column($client->probe(), 'uuid'), true), 'probe finds Mill');
+$before = $client->current()->cursor;
+check(32 === $before->bufferSize, 'agent reports a 32-event buffer');
+$http->put($url.'/Mill', ['query' => ['speed' => 123, 'temp' => 'FAULT|E1|||Hot']]);
+$page = $client->resume($before);
+check('123' === ($page->forItem('speed')[0]->value ?? null), 'sample resumes from current');
+check('Fault' === ($page->forItem('temp')[0]->element ?? null), 'condition is preserved');
+try {
+    $client->resume(new Cursor($before->instanceId, $before->nextSequence), 100);
+    throw new RuntimeException('Expected count rejection');
+} catch (AgentException $e) {
+    check('count' === $e->parameter, 'oversized count is not reported as data loss');
+}
+$http->put($url.'/Mill', ['query' => ['speed' => 124]]);
+containerAction('pause');
+$delays = [];
+$recovering = new Client($url, $http, $factory, retry: new RetryPolicy(sleep: static function (int $ms) use (&$delays): void {
+    if (!$delays) {
+        containerAction('unpause');
+    }
+    $delays[] = $ms;
+    usleep($ms * 1000);
+}));
+$recovered = $recovering->resume($page->cursor);
+check([] !== $delays && '124' === ($recovered->forItem('speed')[0]->value ?? null), 'timeout and recovery at the same cursor');
+foreach (range(201, 240) as $speed) {
+    $http->put($url.'/Mill', ['query' => ['speed' => $speed]]);
+}
+try {
+    $client->resume($recovered->cursor);
+    throw new RuntimeException('Expected buffer loss');
+} catch (SequenceException $e) {
+    check($e->getPrevious() instanceof AgentException, 'expired cursor detected after actual buffer rollover');
+}
+$baseline = $client->current();
+check('240' === ($baseline->forItem('speed')[0]->value ?? null), 'explicit baseline after gap');
+containerAction('restart');
+$reset = $client->current();
+check($reset->cursor->instanceId !== $before->instanceId, 'restart changed instanceId');
+try {
+    $client->resume($before);
+    throw new RuntimeException('Expected restart detection');
+} catch (SequenceException $e) {
+    check('Agent instance changed.' === $e->getMessage(), 'old cursor rejected even within the new buffer');
+}

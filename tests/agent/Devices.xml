@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MTConnectDevices xmlns="urn:mtconnect.org:MTConnectDevices:2.0">
+  <Header creationTime="2026-01-01T00:00:00Z" sender="fixture" instanceId="1" version="2.0" bufferSize="32"/>
+  <Devices>
+    <Device id="m1" name="Mill" uuid="test-mill">
+      <DataItems>
+        <DataItem id="avail" name="avail" category="EVENT" type="AVAILABILITY"/>
+        <DataItem id="speed" name="speed" category="SAMPLE" type="ROTARY_VELOCITY" units="REVOLUTION/MINUTE"/>
+        <DataItem id="temp" name="temp" category="CONDITION" type="TEMPERATURE"/>
+      </DataItems>
+    </Device>
+  </Devices>
+</MTConnectDevices>

@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace ModernERP\MTConnect;
 
 use Psr\Http\Client\ClientInterface;
+use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 
 final readonly class Client
 {
-    public function __construct(private string $baseUrl, private ClientInterface $http, private RequestFactoryInterface $requests, private int $maxBytes = 4194304)
+    public function __construct(private string $baseUrl, private ClientInterface $http, private RequestFactoryInterface $requests, private int $maxBytes = 4194304, private ?RetryPolicy $retry = null)
     {
         $parts = parse_url($baseUrl);
         if (!$parts || !in_array($parts['scheme'] ?? null, ['http', 'https'], true) || empty($parts['host']) || array_intersect(['user', 'pass', 'query', 'fragment'], array_keys($parts)) || preg_match('/[\x00-\x20\x7f\\\\]/', $baseUrl) || $maxBytes < 1 || $maxBytes >= PHP_INT_MAX) {
@@ -41,9 +42,9 @@ final readonly class Client
     public function resume(Cursor $cursor, int $count = 1000): Batch
     {
         try {
-            $batch = $this->sample($cursor->nextSequence, $count);
+            $batch = $this->sample($cursor->nextSequence, min($count, $cursor->bufferSize ?? $count));
         } catch (AgentException $e) {
-            if ('OUT_OF_RANGE' !== $e->errorCode) {
+            if ('OUT_OF_RANGE' !== $e->errorCode || 'count' === $e->parameter) {
                 throw $e;
             }
             throw new SequenceException('Cursor outside the agent buffer. Check for lost observations.', previous: $e);
@@ -86,6 +87,23 @@ final readonly class Client
 
     private function get(string $path): \DOMElement
     {
+        for ($attempt = 1;; ++$attempt) {
+            try {
+                return $this->fetch($path);
+            } catch (NetworkExceptionInterface|ReadException|AgentException $error) {
+                if (null === $this->retry || $attempt >= $this->retry->maxAttempts) {
+                    throw $error;
+                }
+                if ($error instanceof AgentException && ('HTTP_ERROR' !== $error->errorCode || !in_array($error->httpStatus, [408, 502, 503, 504], true) || $error->hasRetryAfter)) {
+                    throw $error;
+                }
+                $this->retry->wait($attempt);
+            }
+        }
+    }
+
+    private function fetch(string $path): \DOMElement
+    {
         $request = $this->requests->createRequest('GET', rtrim($this->baseUrl, '/').'/'.$path)->withHeader('Accept', 'application/xml');
         $response = $this->http->sendRequest($request);
         $stream = $response->getBody();
@@ -97,17 +115,19 @@ final readonly class Client
                     if ($stream->eof()) {
                         break;
                     }
-                    throw new \RuntimeException('Response stream stalled.');
+                    throw new ReadException('Response stream stalled.');
                 }
                 $body .= $chunk;
                 if (strlen($body) > $this->maxBytes) {
                     throw new \LengthException('Agent response exceeds maxBytes.');
                 }
             }
+        } catch (\RuntimeException $e) {
+            throw new ReadException('Failed to read agent response.', previous: $e);
         } finally {
             $stream->close();
         }
 
-        return Xml::root($body, $response->getStatusCode());
+        return Xml::root($body, $response->getStatusCode(), $response->hasHeader('Retry-After'));
     }
 }

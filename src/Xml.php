@@ -7,13 +7,13 @@ namespace ModernERP\MTConnect;
 /** @internal */
 final class Xml
 {
-    public static function root(string $body, int $status): \DOMElement
+    public static function root(string $body, int $status, bool $hasRetryAfter = false): \DOMElement
     {
         $doc = new \DOMDocument();
         if ('' === $body || str_contains($body, "\0") || false !== stripos($body, '<!DOCTYPE')
             || !$doc->loadXML($body, LIBXML_NONET | (defined('LIBXML_NO_XXE') ? LIBXML_NO_XXE : 0) | LIBXML_NOERROR | LIBXML_NOWARNING) || $doc->doctype || !$doc->documentElement) {
             if (200 !== $status) {
-                throw new AgentException('HTTP_ERROR', "Agent returned HTTP $status", $status);
+                throw new AgentException('HTTP_ERROR', "Agent returned HTTP $status", $status, hasRetryAfter: $hasRetryAfter);
             }
             throw new \UnexpectedValueException('Invalid or unsafe agent XML.');
         }
@@ -21,12 +21,16 @@ final class Xml
         if ('MTConnectError' === $root->localName) {
             foreach (self::children(self::one($root, 'Errors')) as $error) {
                 $message = self::children($error, 'ErrorMessage')[0] ?? $error;
-                throw new AgentException(self::attr($error, 'errorCode'), trim($message->textContent), $status);
+                $parameter = self::children($error, 'QueryParameter')[0] ?? null;
+                $text = trim($message->textContent);
+                // Older agents put the rejected parameter only in the error message.
+                $name = $parameter?->getAttribute('name') ?? (preg_match('/^[\'"]?(count|from)\b/i', $text, $match) ? strtolower($match[1]) : null);
+                throw new AgentException(self::attr($error, 'errorCode'), $text, $status, $name, $hasRetryAfter);
             }
             throw new \UnexpectedValueException('Empty MTConnectError.');
         }
         if (200 !== $status) {
-            throw new AgentException('HTTP_ERROR', "Agent returned HTTP $status", $status);
+            throw new AgentException('HTTP_ERROR', "Agent returned HTTP $status", $status, hasRetryAfter: $hasRetryAfter);
         }
 
         return $root;
@@ -62,7 +66,7 @@ final class Xml
             throw new \UnexpectedValueException('Expected MTConnectStreams.');
         }
         $header = self::one($root, 'Header');
-        $cursor = new Cursor(self::number($header, 'instanceId'), self::number($header, 'nextSequence'));
+        $cursor = new Cursor(self::number($header, 'instanceId'), self::number($header, 'nextSequence'), $header->hasAttribute('bufferSize') ? (int) self::number($header, 'bufferSize') : null);
         $first = self::number($header, 'firstSequence');
         $last = self::number($header, 'lastSequence');
         $observations = [];
