@@ -16,7 +16,7 @@ composer require modernerp/mtconnect
 The following example uses Guzzle for HTTP and request creation. If you already have a PSR-18 client and a PSR-17 request factory, pass them directly to Client. To run this example as written, install Guzzle separately.
 
 ~~~sh
-composer require guzzlehttp/guzzle:^7.9
+composer require guzzlehttp/guzzle
 ~~~
 
 ```php
