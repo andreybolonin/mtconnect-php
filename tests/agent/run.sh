@@ -21,10 +21,16 @@ run_agent() (
   if [[ -n "$1" ]]; then
     echo "JsonVersion = $1" >> "$config/agent.cfg"
   fi
+  # The container runs as a different user on Linux. Only synthetic fixtures live here.
+  chmod 755 "$config"
+  chmod 644 "$config/agent.cfg" "$config/Devices.xml"
   id=$(docker run -d -p "$address:5000" -v "$config:/mtconnect/config:ro" "$image")
   export AGENT_ID="$id"
   export AGENT_URL="http://$address"
-  php tests/agent/scenarios.php
+  if ! php tests/agent/scenarios.php; then
+    docker logs --tail 30 "$id" >&2 || true
+    exit 1
+  fi
 )
 run_agent "" XML
 run_agent 1 JSON-1
