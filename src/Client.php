@@ -74,7 +74,7 @@ final readonly class Client
     {
         for ($i = strlen($number) - 1; $i >= 0; --$i) {
             if ('9' !== $number[$i]) {
-                $number[$i] = chr(ord($number[$i]) + 1);
+                $number[$i] = (string) ((int) $number[$i] + 1);
 
                 return $number;
             }
