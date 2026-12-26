@@ -12,7 +12,7 @@ use Psr\Http\Message\ResponseInterface;
 
 final readonly class Client
 {
-    public function __construct(private string $baseUrl, private ClientInterface $http, private RequestFactoryInterface $requests, private int $maxBytes = 4194304, private ?RetryPolicy $retry = null)
+    public function __construct(private string $baseUrl, private ClientInterface $http, private RequestFactoryInterface $requests, private int $maxBytes = 4194304, private ?RetryPolicy $retry = null, private Format $format = Format::XML)
     {
         $parts = parse_url($baseUrl);
         if (!$parts || !in_array($parts['scheme'] ?? null, ['http', 'https'], true) || empty($parts['host']) || array_intersect(['user', 'pass', 'query', 'fragment'], array_keys($parts)) || preg_match('/[\x00-\x20\x7f\\\\]/', $baseUrl) || $maxBytes < 1 || $maxBytes >= PHP_INT_MAX) {
@@ -23,7 +23,7 @@ final readonly class Client
     /** @return list<Device> */
     public function probe(): array
     {
-        return Xml::devices($this->get('probe'));
+        return $this->get('probe')->devices();
     }
 
     /** @return list<Asset> */
@@ -34,7 +34,7 @@ final readonly class Client
         }
         $query = http_build_query(['type' => $type, 'count' => $count, 'removed' => $includeRemoved ? 'true' : null], '', '&', PHP_QUERY_RFC3986);
 
-        return Xml::assets($this->get('assets'.('' === $query ? '' : '?'.$query)));
+        return $this->get('assets'.('' === $query ? '' : '?'.$query))->assets();
     }
 
     public function asset(string $assetId): Asset
@@ -42,7 +42,7 @@ final readonly class Client
         if ('' === trim($assetId) || in_array($assetId, ['.', '..'], true) || preg_match('/[\x00-\x1f\x7f\/\\\\;]/', $assetId)) {
             throw new \InvalidArgumentException('Expected a single asset ID.');
         }
-        $assets = Xml::assets($this->get('assets/'.rawurlencode($assetId)));
+        $assets = $this->get('assets/'.rawurlencode($assetId))->assets();
         if (1 !== count($assets) || $assets[0]->assetId !== $assetId) {
             throw new \UnexpectedValueException('Expected exactly the requested asset.');
         }
@@ -52,7 +52,7 @@ final readonly class Client
 
     public function current(): Batch
     {
-        return Xml::streams($this->get('current'));
+        return $this->get('current')->streams();
     }
 
     public function sample(string|int $from, int $count = 1000): Batch
@@ -62,7 +62,7 @@ final readonly class Client
             throw new \InvalidArgumentException('Count must be positive.');
         }
 
-        return Xml::streams($this->get("sample?from=$from&count=$count"));
+        return $this->get("sample?from=$from&count=$count")->streams();
     }
 
     public function resume(Cursor $cursor, int $count = 1000): Batch
@@ -102,7 +102,7 @@ final readonly class Client
                 'interval' => $interval, 'heartbeat' => $heartbeat,
             ], '', '&');
             try {
-                $response = $this->request($path, 'multipart/mixed, application/xml');
+                $response = $this->request($path, 'multipart/mixed, '.$this->format->value);
                 $type = $response->getHeaderLine('Content-Type');
                 if (200 !== $response->getStatusCode() || !str_starts_with(strtolower($type), 'multipart/')) {
                     $this->document($response);
@@ -111,8 +111,8 @@ final readonly class Client
                 $body = $response->getBody();
                 try {
                     $reader = new Multipart($body, $this->maxBytes);
-                    foreach ($reader->parts($type) as $xml) {
-                        $batch = Xml::streams(Xml::root($xml, 200));
+                    foreach ($reader->parts($type) as $part) {
+                        $batch = $this->format->decode($part, 200)->streams();
                         if (null !== $cursor) {
                             self::continuous($cursor, $batch);
                             $cursor = $batch->cursor;
@@ -179,11 +179,11 @@ final readonly class Client
         return '1'.$number;
     }
 
-    private function get(string $path): \DOMElement
+    private function get(string $path): Document
     {
         for ($attempt = 1;; ++$attempt) {
             try {
-                return $this->document($this->request($path, 'application/xml'));
+                return $this->document($this->request($path, $this->format->value));
             } catch (NetworkExceptionInterface|RequestExceptionInterface|ReadException|AgentException $error) {
                 $this->retryOrThrow($error, $attempt);
             }
@@ -215,7 +215,7 @@ final readonly class Client
         return $this->http->sendRequest($request);
     }
 
-    private function document(ResponseInterface $response): \DOMElement
+    private function document(ResponseInterface $response): Document
     {
         $stream = $response->getBody();
         $body = '';
@@ -239,6 +239,6 @@ final readonly class Client
             $stream->close();
         }
 
-        return Xml::root($body, $response->getStatusCode(), $response->hasHeader('Retry-After'));
+        return $this->format->decode($body, $response->getStatusCode(), $response->hasHeader('Retry-After'));
     }
 }

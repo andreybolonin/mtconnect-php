@@ -7,7 +7,7 @@ namespace ModernERP\MTConnect;
 final readonly class Observation
 {
     /** @param array<string,string> $attributes */
-    public function __construct(public string $deviceUuid, public string $componentId, public string $dataItemId, public string $category, public string $element, public string $sequence, public string $timestamp, public string $value, public array $attributes, public ?string $structuredXml)
+    public function __construct(public string $deviceUuid, public string $componentId, public string $dataItemId, public string $category, public string $element, public string $sequence, public string $timestamp, public string $value, public array $attributes, public ?string $structuredXml, public ?string $structuredJson = null)
     {
     }
 

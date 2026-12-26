@@ -6,6 +6,7 @@ use GuzzleHttp\Psr7\HttpFactory;
 use ModernERP\MTConnect\AgentException;
 use ModernERP\MTConnect\Client;
 use ModernERP\MTConnect\Cursor;
+use ModernERP\MTConnect\Format;
 use ModernERP\MTConnect\RetryPolicy;
 use ModernERP\MTConnect\SequenceException;
 
@@ -37,13 +38,18 @@ if (!$url || !preg_match('#^http://127\.0\.0\.1:\d+$#D', $url)) {
 }
 $http = new GuzzleHttp\Client(['timeout' => 1, 'allow_redirects' => false, 'proxy' => '']);
 $factory = new HttpFactory();
-$client = new Client($url, $http, $factory, retry: new RetryPolicy(8, 100, 500));
+$format = getenv('AGENT_JSON') ? Format::JSON : Format::XML;
+$client = new Client($url, $http, $factory, retry: new RetryPolicy(8, 100, 500), format: $format);
 check(in_array('test-mill', array_column($client->probe(), 'uuid'), true), 'probe finds Mill');
 $before = $client->current()->cursor;
 check(32 === $before->bufferSize, 'agent reports a 32-event buffer');
 $http->put($url.'/Mill', ['query' => ['speed' => 123, 'temp' => 'FAULT|E1|||Hot']]);
 $page = $client->resume($before);
 check('123' === ($page->forItem('speed')[0]->value ?? null), 'sample resumes from current');
+if (Format::JSON === $format) {
+    $reference = (new Client($url, $http, $factory))->resume($before);
+    check($page->cursor == $reference->cursor && $page->forItem('speed') == $reference->forItem('speed') && $page->forItem('temp') == $reference->forItem('temp'), 'JSON and XML agree on sample, fault and cursor');
+}
 check('Fault' === ($page->forItem('temp')[0]->element ?? null), 'condition is preserved');
 try {
     $client->resume(new Cursor($before->instanceId, $before->nextSequence), 100);
@@ -60,7 +66,7 @@ $recovering = new Client($url, $http, $factory, retry: new RetryPolicy(sleep: st
     }
     $delays[] = $ms;
     usleep($ms * 1000);
-}));
+}), format: $format);
 $recovered = $recovering->resume($page->cursor);
 check([] !== $delays && '124' === ($recovered->forItem('speed')[0]->value ?? null), 'timeout and recovery at the same cursor');
 foreach (range(201, 240) as $speed) {
@@ -94,7 +100,7 @@ $tool = $client->asset('T-42');
 check('0042' === ($tool->attributes['serialNumber'] ?? null) && '85' === ($tool->toolLife[0]->value ?? null), 'tool serial number and life');
 
 $streamHttp = new GuzzleHttp\Client(['stream' => true, 'timeout' => 5, 'read_timeout' => 4, 'allow_redirects' => false, 'proxy' => '']);
-$live = new Client($url, $streamHttp, $factory);
+$live = new Client($url, $streamHttp, $factory, format: $format);
 $checkpoint = $client->current()->cursor;
 $http->put($url.'/Mill', ['query' => ['speed' => 301]]);
 $events = $live->streamSample($checkpoint, heartbeat: 1000);
@@ -121,7 +127,7 @@ $resilient = new Client($url, $streamHttp, $factory, retry: new RetryPolicy(maxA
     ++$retries;
     containerAction('unpause');
     $http->put($url.'/Mill', ['query' => ['speed' => 304]]);
-}));
+}), format: $format);
 $events = $resilient->streamSample($checkpoint, heartbeat: 1000);
 check('303' === ($events->current()->forItem('speed')[0]->value ?? null), 'stream before interruption');
 containerAction('pause');

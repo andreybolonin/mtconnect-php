@@ -38,6 +38,24 @@ final readonly class CurrentValues
         return new self($values);
     }
 
+    public static function fromJson(string $json, int $maxBytes = 4194304): self
+    {
+        if (strlen($json) > $maxBytes) {
+            throw new \LengthException('Agent response exceeds maxBytes.');
+        }
+        $values = [];
+        foreach (Json::decode($json, 200)->observations() as [, , $category, , $item]) {
+            $id = $item->dataItemId ?? null;
+            if ('CONDITION' === $category || !is_string($id) || '' === $id) {
+                continue;
+            }
+            $value = is_scalar($item->value ?? null) ? Json::scalar($item->value) : '';
+            $values[$id] = array_key_exists($id, $values) || '' === $value || 'UNAVAILABLE' === $value ? null : $value;
+        }
+
+        return new self($values);
+    }
+
     public function value(string $dataItemId): string
     {
         return $this->values[$dataItemId] ?? throw new \UnexpectedValueException('Expected a unique, available scalar observation.');

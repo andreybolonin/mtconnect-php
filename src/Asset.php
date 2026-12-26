@@ -28,6 +28,16 @@ final readonly class Asset
             throw new \LengthException('Agent response exceeds maxBytes.');
         }
 
-        return Xml::assets(Xml::root($xml, 200));
+        return Format::XML->decode($xml, 200)->assets();
+    }
+
+    /** @return list<self> */
+    public static function fromJson(string $json, int $maxBytes = 4194304): array
+    {
+        if (strlen($json) > $maxBytes) {
+            throw new \LengthException('Agent response exceeds maxBytes.');
+        }
+
+        return Json::decode($json, 200)->assets();
     }
 }

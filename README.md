@@ -1,7 +1,7 @@
 # MTConnect PHP
 
 Read equipment data from an [MTConnect](https://www.mtconnect.org/) agent using PHP 8.4+.
-Discover devices, collect the current state of multiple signals in one request, and resume an agent-wide sequence of XML observations.
+Discover devices, collect the current state of multiple signals in one request, and resume an agent-wide sequence of XML or JSON observations.
 
 The client uses ext-dom, PSR-18 HTTP and PSR-17 request factories. Supply the transport used by your application.
 
@@ -51,7 +51,24 @@ foreach ($current->observations as $row) {
 }
 ```
 
-Use `$current->forItem('data-item-id', 'device-uuid')` to select matching observations. Multiple conditions can be active for one item. The element name carries the level, such as Fault or Warning. Read native codes from `$row->attributes['nativeCode']` when present. Scalar values, timestamps and unsigned sequence numbers stay as strings. For compound values use `structuredXml` instead of flattened text.
+Use `$current->forItem('data-item-id', 'device-uuid')` to select matching observations. Multiple conditions can be active for one item. The element name carries the level, such as Fault or Warning. Read native codes from `$row->attributes['nativeCode']` when present. Scalar values, timestamps and unsigned sequence numbers stay as strings. For compound XML values use `structuredXml` instead of flattened text.
+
+## JSON
+
+XML remains the default. Pass Format::JSON to request application/json. The agent chooses the JSON version. The client handles both version 1 (named entries) and version 2 (grouped arrays). A document in the wrong format is rejected.
+
+~~~php
+use ModernERP\MTConnect\Client;
+use ModernERP\MTConnect\Format;
+
+$client = new Client($url, $http, $factory, format: Format::JSON);
+$current = $client->current();
+$page = $client->resume($current->cursor);
+~~~
+
+Probe, assets, current, sample and both streaming methods use the same return types and sequence checks in either format. The client sorts observations by sequence across groups. Unsigned 64-bit sequence identifiers remain decimal strings. JSON numbers are normalized to strings and may lose trailing zeros. For an object or array value, structuredJson contains the re-encoded observation and value is empty.
+
+With your own transport, use CurrentValues::fromJson($body) for scalar readings or Asset::fromJson($body) for an assets response. Both accept the same optional byte limit as their XML counterparts.
 
 ## Read tools and other assets
 
@@ -100,20 +117,21 @@ try {
 - `sample(from: '123', count: 100)` reads a raw page without enforcing continuity. Agent errors raise `AgentException` with `errorCode` and `httpStatus`.
 - Configure authentication, TLS trust, redirects, timeouts and transport-level size limits in your HTTP client. Use a trusted base URL. The parser limits response bodies to 4 MiB by default via `maxBytes`. The transport may buffer data before returning a response.
 
-## Live XML streams
+## Live XML and JSON streams
 
 Use a PSR-18 transport configured to return the response immediately after headers. A buffering transport can wait indefinitely or exhaust memory before the client sees any data. Set the read timeout above the heartbeat or snapshot interval and disable buffering in intermediate proxies. The [runnable example](examples/stream.php) uses the development HTTP transport with streaming enabled.
 
 ~~~sh
 php examples/stream.php http://127.0.0.1:5000 sample
 php examples/stream.php http://127.0.0.1:5000 current
+php examples/stream.php http://127.0.0.1:5000 sample json
 ~~~
 
 Both methods return lazy generators of Batch objects. The example stops after three batches. Use one connection per consumer. Avoid collecting the stream into an array.
 
 - streamSample($cursor, interval: 100, heartbeat: 10000, count: 1000) follows an unfiltered sequence. Empty batches are valid heartbeats. Keep the last durable cursor for each agent and commit it with the observations before requesting the next batch. If processing fails, discard the generator and restart from the committed cursor.
 - streamCurrent(interval: 1000) emits periodic snapshots for monitoring. Values may repeat and intermediate events may be missed.
-- Intervals and heartbeat are in milliseconds. Use values supported by your agent. Each multipart/mixed part requires a Content-Length and XML body. The maxBytes limit applies per part. HTTP chunk decoding belongs to the transport.
+- Intervals and heartbeat are in milliseconds. Use values supported by your agent. Each multipart/mixed part requires a Content-Length and a body in the chosen format. The maxBytes limit applies per part. HTTP chunk decoding belongs to the transport.
 - A closing boundary ends iteration. A stalled or truncated stream raises ReadException. With RetryPolicy, the next sample request resumes from the most recently yielded cursor. A complete valid batch resets the retry budget. Sequence gaps and instance changes in sample mode raise SequenceException. The caller decides how to recover.
 - To stop early, break the loop and release all references to the generator in a finally block. The client closes the body on release, completion or failure.
 
@@ -130,7 +148,7 @@ This retries the same GET on PSR-18 network failures, cURL receive errors expose
 
 ## Scope and verification
 
-The client supports XML probe, assets, current and sample requests, including multipart current and sample streams. JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
+The client supports XML and JSON probe, assets, current and sample requests, including multipart current and sample streams. Full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
 
 ```sh
 composer install
@@ -141,6 +159,6 @@ bash tests/agent/run.sh
 php examples/demo.php
 ```
 
-Unit tests use local responses. The integration script requires Docker and runs the [MTConnect C++ Agent](https://github.com/mtconnect/cppagent) 2.8.0.8 on loopback with synthetic observations. It tests a timeout, buffer rollover, restart, assets, heartbeats and stream reconnection, then removes the container. Only the last command contacts the public demo agent. Pass a different agent base URL as the first argument to the demo.
+Unit tests use local responses. The integration script requires Docker and runs the [MTConnect C++ Agent](https://github.com/mtconnect/cppagent) 2.8.0.8 on loopback with synthetic observations. It runs with XML, JSON 1 and JSON 2. It tests a timeout, buffer rollover, restart, assets, heartbeats and stream reconnection, then removes the container. Only the last command contacts the public demo agent. Pass a different agent base URL as the first argument to the demo.
 
 [MIT license](LICENSE)

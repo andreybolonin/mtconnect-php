@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace ModernERP\MTConnect;
 
 /** @internal */
-final class Xml
+final readonly class Xml implements Document
 {
+    public function __construct(private \DOMElement $document)
+    {
+    }
+
     public static function root(string $body, int $status, bool $hasRetryAfter = false): \DOMElement
     {
         $doc = new \DOMDocument();
@@ -37,8 +41,9 @@ final class Xml
     }
 
     /** @return list<Asset> */
-    public static function assets(\DOMElement $root): array
+    public function assets(): array
     {
+        $root = $this->document;
         if ('MTConnectAssets' !== $root->localName) {
             throw new \UnexpectedValueException('Expected MTConnectAssets.');
         }
@@ -75,8 +80,9 @@ final class Xml
     }
 
     /** @return list<Device> */
-    public static function devices(\DOMElement $root): array
+    public function devices(): array
     {
+        $root = $this->document;
         if ('MTConnectDevices' !== $root->localName) {
             throw new \UnexpectedValueException('Expected MTConnectDevices.');
         }
@@ -98,8 +104,9 @@ final class Xml
         return $devices;
     }
 
-    public static function streams(\DOMElement $root): Batch
+    public function streams(): Batch
     {
+        $root = $this->document;
         if ('MTConnectStreams' !== $root->localName) {
             throw new \UnexpectedValueException('Expected MTConnectStreams.');
         }
