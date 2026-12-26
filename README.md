@@ -93,7 +93,7 @@ use ModernERP\MTConnect\RetryPolicy;
 $client = new Client($url, $http, $factory, retry: new RetryPolicy(maxAttempts: 3));
 ```
 
-This retries the same GET on PSR-18 network failures, response stream read failures and generic HTTP 408, 502, 503 or 504 responses without Retry-After. The first request counts toward the limit. Delays start at 100 ms and double up to 2 seconds by default. Configure timeouts in your transport. Handle Retry-After in the caller. A sequence gap always requires an explicit recovery decision.
+This retries the same GET on PSR-18 network failures, cURL receive errors exposed via getHandlerContext() (errno 56), response stream read failures and generic HTTP 408, 502, 503 or 504 responses without Retry-After. The first request counts toward the limit. Delays start at 100 ms and double up to 2 seconds by default. Configure timeouts in your transport. Handle Retry-After in the caller. A sequence gap always requires an explicit recovery decision.
 
 ## Scope and verification
 

@@ -6,6 +6,7 @@ namespace ModernERP\MTConnect;
 
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
+use Psr\Http\Client\RequestExceptionInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 
 final readonly class Client
@@ -90,9 +91,16 @@ final readonly class Client
         for ($attempt = 1;; ++$attempt) {
             try {
                 return $this->fetch($path);
-            } catch (NetworkExceptionInterface|ReadException|AgentException $error) {
+            } catch (NetworkExceptionInterface|RequestExceptionInterface|ReadException|AgentException $error) {
                 if (null === $this->retry || $attempt >= $this->retry->maxAttempts) {
                     throw $error;
+                }
+                // Some PSR-18 transports classify CURLE_RECV_ERROR as a request error.
+                if ($error instanceof RequestExceptionInterface && !$error instanceof NetworkExceptionInterface) {
+                    $context = is_callable([$error, 'getHandlerContext']) ? $error->getHandlerContext() : null;
+                    if (!is_array($context) || 56 !== ($context['errno'] ?? null)) {
+                        throw $error;
+                    }
                 }
                 if ($error instanceof AgentException && ('HTTP_ERROR' !== $error->errorCode || !in_array($error->httpStatus, [408, 502, 503, 504], true) || $error->hasRetryAfter)) {
                     throw $error;

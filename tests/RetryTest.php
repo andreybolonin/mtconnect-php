@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\Request;
@@ -33,6 +34,19 @@ final class RetryTest extends TestCase
         self::assertSame([100, 200, 250], $this->delays);
         self::assertSame('from=3&count=32', $handler->getLastRequest()?->getUri()->getQuery());
         self::assertEquals($cursor, $batch->cursor);
+    }
+
+    public function testReceiveFailureRetriesButOtherRequestErrorsPropagate(): void
+    {
+        $request = new Request('GET', '/');
+        $reset = new RequestException('reset', $request, null, null, ['errno' => 56]);
+        $invalid = new RequestException('invalid', $request);
+        $handler = new MockHandler([$reset, new Response(200, [], self::PAGE), $invalid]);
+        $client = $this->client($handler);
+        $client->current();
+        self::assertSame([100], $this->delays);
+        $this->expectExceptionObject($invalid);
+        $client->current();
     }
 
     public function testBoundedAttempts(): void
