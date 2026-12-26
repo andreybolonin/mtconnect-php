@@ -1,0 +1,94 @@
+# MTConnect PHP
+
+Read equipment data from an [MTConnect](https://www.mtconnect.org/) agent using PHP 8.4+.
+Discover devices, collect the current state of multiple signals in one request, and resume an agent-wide sequence of XML observations.
+
+The client uses ext-dom, PSR-18 HTTP and PSR-17 request factories. Supply the transport used by your application. The examples use Guzzle.
+
+## Install from GitHub
+
+For the development branch, run these commands in the consuming project.
+
+```sh
+composer config repositories.mtconnect vcs https://github.com/andreybolonin/mtconnect-php
+composer require modernerp/mtconnect:dev-main guzzlehttp/guzzle:^7.9
+```
+
+## Read a machine
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\HttpFactory;
+use ModernERP\MTConnect\Client;
+
+require __DIR__.'/vendor/autoload.php';
+
+$client = new Client(
+    'https://demo.mtconnect.org',
+    new GuzzleHttp\Client(['timeout' => 10, 'allow_redirects' => false]),
+    new HttpFactory(),
+);
+
+foreach ($client->probe() as $device) {
+    if ($device->isAgent) {
+        continue;
+    }
+    foreach ($device->dataItems as $item) {
+        echo "$device->name $item->id $item->category $item->type\n";
+    }
+}
+
+$current = $client->current();
+foreach ($current->observations as $row) {
+    printf("%s %s %s %s\n", $row->deviceUuid, $row->dataItemId,
+        $row->element, $row->isUnavailable() ? 'unavailable' : $row->value);
+}
+```
+
+Use `$current->forItem('data-item-id', 'device-uuid')` to select matching observations. Multiple conditions can be active for one item. The element name carries the level, such as Fault or Warning. Read native codes from `$row->attributes['nativeCode']` when present. Scalar values, timestamps and unsigned sequence numbers stay as strings. For compound values use `structuredXml` instead of flattened text.
+
+## Collect changes
+
+`current()` gives a snapshot. To start processing subsequent observations, save the cursor alongside the snapshot. On restart, load both cursor fields for the same agent.
+
+```php
+use ModernERP\MTConnect\Cursor;
+use ModernERP\MTConnect\SequenceException;
+
+$cursor = new Cursor($current->cursor->instanceId, $current->cursor->nextSequence);
+try {
+    $page = $client->resume($cursor, count: 500);
+    // Persist observations and the new cursor in one transaction.
+    // Deduplicate by agent, instanceId and sequence.
+    $cursor = $page->cursor;
+} catch (SequenceException $gap) {
+    // Record a discontinuity. A fresh snapshot cannot restore expired history.
+    // After operator or policy approval, start a new baseline with current().
+    throw $gap;
+}
+```
+
+- An empty page with an unchanged cursor is valid. Back off before polling again.
+- Retry transient HTTP failures with the last committed cursor. PSR-18 transport exceptions propagate to the caller.
+- `resume()` requires a continuous unfiltered stream. An instance change, expired cursor, missing observation or inconsistent next sequence raises `SequenceException`.
+- `sample(from: '123', count: 100)` reads a raw page without enforcing continuity. Agent errors raise `AgentException` with `errorCode` and `httpStatus`.
+- Configure authentication, TLS trust, redirects, timeouts and transport-level size limits in your HTTP client. Use a trusted base URL. The parser limits response bodies to 4 MiB by default via `maxBytes`. The transport may buffer data before returning a response.
+
+## Scope and verification
+
+This first implementation targets XML probe, current and paged sample requests. Assets, multipart streaming, JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
+
+```sh
+composer install
+composer cs:check
+composer analyse
+composer test
+php examples/demo.php
+```
+
+Unit tests use local responses. Only the last command contacts the public demo agent. Pass a different agent base URL as the first argument to the demo.
+
+[MIT license](LICENSE)
