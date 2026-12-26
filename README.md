@@ -5,14 +5,13 @@ Discover devices, collect the current state of multiple signals in one request, 
 
 The client uses ext-dom, PSR-18 HTTP and PSR-17 request factories. Supply the transport used by your application. The examples use Guzzle.
 
-## Install from GitHub
+## Install
 
-For the development branch, run these commands in the consuming project.
+~~~sh
+composer require modernerp/mtconnect:^0.1 guzzlehttp/guzzle:^7.9
+~~~
 
-```sh
-composer config repositories.mtconnect vcs https://github.com/andreybolonin/mtconnect-php
-composer require modernerp/mtconnect:dev-main guzzlehttp/guzzle:^7.9
-```
+If your project already supplies PSR-18 and PSR-17 implementations, install only modernerp/mtconnect.
 
 ## Read a machine
 
@@ -49,6 +48,10 @@ foreach ($current->observations as $row) {
 ```
 
 Use `$current->forItem('data-item-id', 'device-uuid')` to select matching observations. Multiple conditions can be active for one item. The element name carries the level, such as Fault or Warning. Read native codes from `$row->attributes['nativeCode']` when present. Scalar values, timestamps and unsigned sequence numbers stay as strings. For compound values use `structuredXml` instead of flattened text.
+
+## Poll with an existing HTTP transport
+
+Use `ModernERP\\MTConnect\\CurrentValues::fromXml($body)` to parse a current XML response once, then call `$values->value($dataItemId)` for each scalar sample or event. Missing, duplicate, unavailable and structured readings raise UnexpectedValueException for that ID. This projection works without sequence metadata. Use Client for conditions and cursor tracking.
 
 ## Collect changes
 
