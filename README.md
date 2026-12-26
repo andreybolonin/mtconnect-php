@@ -3,17 +3,21 @@
 Read equipment data from an [MTConnect](https://www.mtconnect.org/) agent using PHP 8.4+.
 Discover devices, collect the current state of multiple signals in one request, and resume an agent-wide sequence of XML observations.
 
-The client uses ext-dom, PSR-18 HTTP and PSR-17 request factories. Supply the transport used by your application. The examples use Guzzle.
+The client uses ext-dom, PSR-18 HTTP and PSR-17 request factories. Supply the transport used by your application.
 
 ## Install
 
 ~~~sh
-composer require modernerp/mtconnect:^0.1 guzzlehttp/guzzle:^7.9
+composer require modernerp/mtconnect
 ~~~
 
-If your project already supplies PSR-18 and PSR-17 implementations, install only modernerp/mtconnect.
-
 ## Read a machine
+
+The following example uses Guzzle for HTTP and request creation. If you already have a PSR-18 client and a PSR-17 request factory, pass them directly to Client. To run this example as written, install Guzzle separately.
+
+~~~sh
+composer require guzzlehttp/guzzle:^7.9
+~~~
 
 ```php
 <?php
