@@ -100,6 +100,23 @@ try {
 - `sample(from: '123', count: 100)` reads a raw page without enforcing continuity. Agent errors raise `AgentException` with `errorCode` and `httpStatus`.
 - Configure authentication, TLS trust, redirects, timeouts and transport-level size limits in your HTTP client. Use a trusted base URL. The parser limits response bodies to 4 MiB by default via `maxBytes`. The transport may buffer data before returning a response.
 
+## Live XML streams
+
+Use a PSR-18 transport configured to return the response immediately after headers. A buffering transport can wait indefinitely or exhaust memory before the client sees any data. Set the read timeout above the heartbeat or snapshot interval and disable buffering in intermediate proxies. The [runnable example](examples/stream.php) uses the development HTTP transport with streaming enabled.
+
+~~~sh
+php examples/stream.php http://127.0.0.1:5000 sample
+php examples/stream.php http://127.0.0.1:5000 current
+~~~
+
+Both methods return lazy generators of Batch objects. The example stops after three batches. Use one connection per consumer. Avoid collecting the stream into an array.
+
+- streamSample($cursor, interval: 100, heartbeat: 10000, count: 1000) follows an unfiltered sequence. Empty batches are valid heartbeats. Keep the last durable cursor for each agent and commit it with the observations before requesting the next batch. If processing fails, discard the generator and restart from the committed cursor.
+- streamCurrent(interval: 1000) emits periodic snapshots for monitoring. Values may repeat and intermediate events may be missed.
+- Intervals and heartbeat are in milliseconds. Use values supported by your agent. Each multipart/mixed part requires a Content-Length and XML body. The maxBytes limit applies per part. HTTP chunk decoding belongs to the transport.
+- A closing boundary ends iteration. A stalled or truncated stream raises ReadException. With RetryPolicy, the next sample request resumes from the most recently yielded cursor. A complete valid batch resets the retry budget. Sequence gaps and instance changes in sample mode raise SequenceException. The caller decides how to recover.
+- To stop early, break the loop and release all references to the generator in a finally block. The client closes the body on release, completion or failure.
+
 ## Optional retries
 
 ```php
@@ -113,7 +130,7 @@ This retries the same GET on PSR-18 network failures, cURL receive errors expose
 
 ## Scope and verification
 
-This first implementation targets XML probe, current, assets and paged sample requests. Multipart streaming, JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
+The client supports XML probe, assets, current and sample requests, including multipart current and sample streams. JSON, full model validation and persistent storage are outside the current scope. Device compatibility should be verified against the target agent.
 
 ```sh
 composer install
@@ -124,6 +141,6 @@ bash tests/agent/run.sh
 php examples/demo.php
 ```
 
-Unit tests use local responses. The integration script requires Docker and runs the [MTConnect C++ Agent](https://github.com/mtconnect/cppagent) 2.8.0.8 on loopback with synthetic observations. It tests a timeout, buffer rollover and restart, then removes the container. Only the last command contacts the public demo agent. Pass a different agent base URL as the first argument to the demo.
+Unit tests use local responses. The integration script requires Docker and runs the [MTConnect C++ Agent](https://github.com/mtconnect/cppagent) 2.8.0.8 on loopback with synthetic observations. It tests a timeout, buffer rollover, restart, assets, heartbeats and stream reconnection, then removes the container. Only the last command contacts the public demo agent. Pass a different agent base URL as the first argument to the demo.
 
 [MIT license](LICENSE)

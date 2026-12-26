@@ -92,3 +92,39 @@ $http->put($url.'/Mill/assets/T-42', ['body' => $toolXml, 'headers' => ['Content
 check(in_array('T-42', array_column($client->assets('CuttingTool', 10), 'assetId'), true), 'tool listed by type');
 $tool = $client->asset('T-42');
 check('0042' === ($tool->attributes['serialNumber'] ?? null) && '85' === ($tool->toolLife[0]->value ?? null), 'tool serial number and life');
+
+$streamHttp = new GuzzleHttp\Client(['stream' => true, 'timeout' => 5, 'read_timeout' => 4, 'allow_redirects' => false, 'proxy' => '']);
+$live = new Client($url, $streamHttp, $factory);
+$checkpoint = $client->current()->cursor;
+$http->put($url.'/Mill', ['query' => ['speed' => 301]]);
+$events = $live->streamSample($checkpoint, heartbeat: 1000);
+check('301' === ($events->current()->forItem('speed')[0]->value ?? null), 'stream delivers first value');
+$http->put($url.'/Mill', ['query' => ['speed' => 302]]);
+for ($i = 0; $i < 10; ++$i) {
+    $events->next();
+    if ($events->current()->observations) {
+        break;
+    }
+}
+check('302' === ($events->current()->forItem('speed')[0]->value ?? null), 'same stream delivers update');
+$events->next();
+check([] === $events->current()->observations, 'idle heartbeat');
+unset($events);
+$snapshots = $live->streamCurrent(100);
+check('302' === ($snapshots->current()->forItem('speed')[0]->value ?? null), 'streaming current snapshot');
+unset($snapshots);
+
+$checkpoint = $client->current()->cursor;
+$http->put($url.'/Mill', ['query' => ['speed' => 303]]);
+$retries = 0;
+$resilient = new Client($url, $streamHttp, $factory, retry: new RetryPolicy(maxAttempts: 2, sleep: static function (int $ms) use (&$retries, $url, $http): void {
+    ++$retries;
+    containerAction('unpause');
+    $http->put($url.'/Mill', ['query' => ['speed' => 304]]);
+}));
+$events = $resilient->streamSample($checkpoint, heartbeat: 1000);
+check('303' === ($events->current()->forItem('speed')[0]->value ?? null), 'stream before interruption');
+containerAction('pause');
+$events->next();
+check(1 === $retries && '304' === ($events->current()->forItem('speed')[0]->value ?? null), 'stream reconnects from last delivered sequence');
+unset($events);

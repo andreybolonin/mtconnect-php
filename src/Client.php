@@ -8,6 +8,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Client\RequestExceptionInterface;
 use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
 
 final readonly class Client
 {
@@ -69,11 +70,79 @@ final readonly class Client
         try {
             $batch = $this->sample($cursor->nextSequence, min($count, $cursor->bufferSize ?? $count));
         } catch (AgentException $e) {
-            if ('OUT_OF_RANGE' !== $e->errorCode || 'count' === $e->parameter) {
-                throw $e;
+            self::checkRange($e);
+            throw $e;
+        }
+
+        return self::continuous($cursor, $batch);
+    }
+
+    /** @return \Generator<int,Batch> */
+    public function streamSample(Cursor $cursor, int $interval = 100, int $heartbeat = 10000, int $count = 1000): \Generator
+    {
+        return $this->stream($cursor, $interval, $heartbeat, $count);
+    }
+
+    /** @return \Generator<int,Batch> */
+    public function streamCurrent(int $interval = 1000): \Generator
+    {
+        return $this->stream(null, $interval, null, null);
+    }
+
+    /** @return \Generator<int,Batch> */
+    private function stream(?Cursor $cursor, int $interval, ?int $heartbeat, ?int $count): \Generator
+    {
+        if ($interval < 1 || (null !== $heartbeat && $heartbeat < 1) || (null !== $count && $count < 1)) {
+            throw new \InvalidArgumentException('Use positive intervals and count.');
+        }
+        $attempt = 1;
+        while (true) {
+            $path = null === $cursor ? "current?interval=$interval" : 'sample?'.http_build_query([
+                'from' => $cursor->nextSequence, 'count' => min($count, $cursor->bufferSize ?? $count),
+                'interval' => $interval, 'heartbeat' => $heartbeat,
+            ], '', '&');
+            try {
+                $response = $this->request($path, 'multipart/mixed, application/xml');
+                $type = $response->getHeaderLine('Content-Type');
+                if (200 !== $response->getStatusCode() || !str_starts_with(strtolower($type), 'multipart/')) {
+                    $this->document($response);
+                    throw new \UnexpectedValueException('Agent did not start a multipart stream.');
+                }
+                $body = $response->getBody();
+                try {
+                    $reader = new Multipart($body, $this->maxBytes);
+                    foreach ($reader->parts($type) as $xml) {
+                        $batch = Xml::streams(Xml::root($xml, 200));
+                        if (null !== $cursor) {
+                            self::continuous($cursor, $batch);
+                            $cursor = $batch->cursor;
+                        }
+                        $attempt = 1;
+                        yield $batch;
+                    }
+
+                    return;
+                } finally {
+                    $body->close();
+                }
+            } catch (NetworkExceptionInterface|RequestExceptionInterface|ReadException|AgentException $error) {
+                if (null !== $cursor && $error instanceof AgentException) {
+                    self::checkRange($error);
+                }
+                $this->retryOrThrow($error, $attempt++);
             }
+        }
+    }
+
+    private static function checkRange(AgentException $e): void
+    {
+        if ('OUT_OF_RANGE' === $e->errorCode && 'count' !== $e->parameter) {
             throw new SequenceException('Cursor outside the agent buffer. Check for lost observations.', previous: $e);
         }
+    }
+
+    private static function continuous(Cursor $cursor, Batch $batch): Batch
+    {
         if ($batch->cursor->instanceId !== $cursor->instanceId) {
             throw new SequenceException('Agent instance changed.');
         }
@@ -114,30 +183,40 @@ final readonly class Client
     {
         for ($attempt = 1;; ++$attempt) {
             try {
-                return $this->fetch($path);
+                return $this->document($this->request($path, 'application/xml'));
             } catch (NetworkExceptionInterface|RequestExceptionInterface|ReadException|AgentException $error) {
-                if (null === $this->retry || $attempt >= $this->retry->maxAttempts) {
-                    throw $error;
-                }
-                // Some PSR-18 transports classify CURLE_RECV_ERROR as a request error.
-                if ($error instanceof RequestExceptionInterface && !$error instanceof NetworkExceptionInterface) {
-                    $context = is_callable([$error, 'getHandlerContext']) ? $error->getHandlerContext() : null;
-                    if (!is_array($context) || 56 !== ($context['errno'] ?? null)) {
-                        throw $error;
-                    }
-                }
-                if ($error instanceof AgentException && ('HTTP_ERROR' !== $error->errorCode || !in_array($error->httpStatus, [408, 502, 503, 504], true) || $error->hasRetryAfter)) {
-                    throw $error;
-                }
-                $this->retry->wait($attempt);
+                $this->retryOrThrow($error, $attempt);
             }
         }
     }
 
-    private function fetch(string $path): \DOMElement
+    private function retryOrThrow(\Throwable $error, int $attempt): void
     {
-        $request = $this->requests->createRequest('GET', rtrim($this->baseUrl, '/').'/'.$path)->withHeader('Accept', 'application/xml');
-        $response = $this->http->sendRequest($request);
+        if (null === $this->retry || $attempt >= $this->retry->maxAttempts) {
+            throw $error;
+        }
+        // Some PSR-18 transports classify CURLE_RECV_ERROR as a request error.
+        if ($error instanceof RequestExceptionInterface && !$error instanceof NetworkExceptionInterface) {
+            $context = is_callable([$error, 'getHandlerContext']) ? $error->getHandlerContext() : null;
+            if (!is_array($context) || 56 !== ($context['errno'] ?? null)) {
+                throw $error;
+            }
+        }
+        if ($error instanceof AgentException && ('HTTP_ERROR' !== $error->errorCode || !in_array($error->httpStatus, [408, 502, 503, 504], true) || $error->hasRetryAfter)) {
+            throw $error;
+        }
+        $this->retry->wait($attempt);
+    }
+
+    private function request(string $path, string $accept): ResponseInterface
+    {
+        $request = $this->requests->createRequest('GET', rtrim($this->baseUrl, '/').'/'.$path)->withHeader('Accept', $accept);
+
+        return $this->http->sendRequest($request);
+    }
+
+    private function document(ResponseInterface $response): \DOMElement
+    {
         $stream = $response->getBody();
         $body = '';
         try {
